@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f3eb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Что готовим?">
+  <title>Что готовим?</title>
+  <link rel="manifest" href="app.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="catalog.js"></script>
+  <script defer src="prices.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#search"><span aria-hidden="true">✳</span> Что готовим?</a>
+    <nav aria-label="Разделы">
+      <a href="#search" data-nav="search">Поиск</a>
+      <a href="#wellness" data-nav="wellness">ЗОЖ</a>
+      <a href="#favorites" data-nav="favorites">Избранное</a>
+      <a href="#home" data-nav="home">Есть дома</a>
+      <a href="#prices" data-nav="prices">Цены</a>
+    </nav>
+    <button class="place" id="place" type="button"></button>
+  </header>
+  <main id="main"></main>
+  <footer><span>✳ Что готовим?</span><span>Яндекс Еда · цены от 30.12.2026</span></footer>
+  <dialog id="location-dialog" aria-labelledby="location-title">
+    <form id="location-form">
+      <h2 id="location-title">Где искать магазины</h2>
+      <label>Город<input id="city" required maxlength="45" value="Химки"></label>
+      <label>Район<input id="district" maxlength="45" value="Ивакино"></label>
+      <p class="hint" id="geo-status" role="status"></p>
+      <div class="actions"><button type="button" class="muted-button" id="close-location">Закрыть</button><button class="primary">Сохранить</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
