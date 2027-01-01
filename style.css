@@ -19,7 +19,7 @@ body {
 a { color: inherit; }
 button, input { font: inherit; }
 button { cursor: pointer; }
-button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid #6b8c44; outline-offset: 3px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, main [tabindex="-1"]:focus-visible { outline: 3px solid #6b8c44; outline-offset: 3px; }
 .top, main, footer { width: min(1120px, calc(100% - 64px)); margin-inline: auto; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 84px; border-bottom: 1px solid var(--line); }
 .brand { display: inline-flex; gap: 9px; align-items: center; text-decoration: none; font: bold 23px var(--serif); white-space: nowrap; }
@@ -72,6 +72,7 @@ input:not([type=checkbox]) { min-width: 0; width: 100%; color: var(--ink); }
 .recipe-controls { display: flex; gap: 12px; margin: 15px 0; }
 .recipe-controls input, dialog input { background: white; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .column-layout { display: grid; grid-template-columns: .8fr 1.2fr; gap: 18px; align-items: start; }
+.column-layout > :last-child:nth-child(3) { grid-column: 1 / -1; }
 .ingredient, .basket-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 0; border-bottom: 1px solid var(--line); }
 .ingredient label { display: flex; align-items: center; font-size: 13px; white-space: nowrap; }
 input[type=checkbox] { accent-color: #446546; width: 17px; height: 17px; }
@@ -212,8 +213,9 @@ dialog form { display: grid; gap: 13px; }
   .recipe-controls { gap: 8px; }
   .recipe-controls button { padding-inline: 12px; font-size: 14px; }
   .catalog-ingredients strong { max-width: 40%; text-align: right; }
-  .ingredient label { min-height: 36px; }
-  .cook .actions { position: sticky; bottom: 0; background: var(--cream); padding-block: 8px; }
+  .catalog-home, .ingredient label { min-height: 44px; }
+  .back { display: inline-flex; align-items: center; min-height: 44px; margin: 12px 0 8px; }
+  .cook .actions { position: sticky; bottom: 0; bottom: env(safe-area-inset-bottom, 0px); background: var(--cream); padding-block: 8px; }
   .cook .panel { overflow: visible; }
 }
 @media (max-width: 370px) {
@@ -252,3 +254,23 @@ input::placeholder { color: #677062; opacity: 1; font-weight: 400; }
 .price-list del { display:block; font-size:13px; font-weight:400; color:var(--muted); }
 @media(max-width:850px){nav {flex-wrap:wrap;gap:8px} .top {flex-wrap:wrap} }
 @media(max-width:400px){nav {gap:4px} nav a {font-size:12px}}
+/* Week planning and offline shopping tools share the existing visual language. */
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:12px 0;align-items:center}
+.top .brand{grid-column:1;grid-row:1;min-width:0}
+.top .place{grid-column:2;grid-row:1;max-width:min(40vw,260px)}
+.top nav{grid-column:1/-1;grid-row:2;display:flex;flex-wrap:wrap;gap:2px 20px;width:100%;align-items:center}
+.top nav a{min-height:44px;display:inline-flex;align-items:center}
+.chip{display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.planner-summary{align-items:flex-start}.planner-summary h1,.inventory h1{margin-bottom:12px}
+.planner-form,.inventory-form{margin:18px 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}
+.planner-form h2,.planner-form [role=status]{grid-column:1/-1}
+.planner-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:24px}
+.planner-day h2{font-size:clamp(23px,3vw,34px);margin-bottom:12px}
+.planner-slot{padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.planner-slot:last-child{border-bottom:0}.planner-slot h3{margin-bottom:6px}.planner-slot .actions{margin-top:8px}
+.inventory h2{margin:25px 0 10px}.inventory-form input,.inventory-form select,.planner-form select,.planner-form input{font-size:16px;min-width:0;width:100%}
+.inventory-list li{align-items:flex-start;gap:10px;overflow-wrap:anywhere}.inventory-list li>.actions{margin-top:0;justify-content:flex-end}
+.inventory-list [data-inventory-expiry="expired"]{border-left:3px solid #a84235;padding-left:9px}.inventory-list [data-inventory-expiry="today"],.inventory-list [data-inventory-expiry="soon"]{border-left:3px solid #b17a24;padding-left:9px}
+.cooking-timer{margin-block:16px;padding:14px;border:1px solid var(--line);border-radius:12px}.timer-count{font-size:clamp(24px,6vw,36px);font-variant-numeric:tabular-nums;align-self:center}.timer-finished{font-weight:700;color:var(--forest)}.personal-filters{margin-bottom:16px}.cooking-timer .actions{position:static}
+.aux > h1{margin-bottom:12px}.aux > h2{margin:20px 0 10px}.aux > details{margin-top:12px}.aux .ingredient{gap:16px}.aux textarea{width:100%;max-width:100%;min-height:120px;font:inherit}.aux select{font:inherit;max-width:100%;min-width:0}
+@media (max-width:610px){.top{gap:4px;padding-top:10px}.top .place{max-width:40vw}.top nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 6px}.top nav a{font-size:12px;white-space:normal;overflow-wrap:anywhere;text-align:center;justify-content:center;padding:6px 2px}.planner-grid{grid-template-columns:minmax(0,1fr)}.planner-form,.inventory-form{grid-template-columns:minmax(0,1fr)}.planner-summary{display:block}.planner-summary>a{margin-top:12px}.inventory-list li{flex-wrap:wrap}.inventory-list li>.actions{width:100%;justify-content:flex-start}.planner .actions>*{min-height:44px}.aux form input:not([type=checkbox]),.aux form select{font-size:16px;min-height:44px}.aux button{min-height:44px}}

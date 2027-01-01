@@ -1,3 +1,7 @@
+const catalogData = typeof worldCatalog !== 'undefined' && Array.isArray(worldCatalog)
+  ? worldCatalog.filter(r => r && typeof r.id === 'string' && /^[a-z0-9-]+$/.test(r.id) && typeof r.name === 'string' && Array.isArray(r.ingredients) && Array.isArray(r.steps) && r.steps.length) : [];
+const deliveryData = typeof deliveryPrices !== 'undefined' && Array.isArray(deliveryPrices)
+  ? deliveryPrices.filter(r => Array.isArray(r) && Number.isInteger(r[0]) && r[0]>=0 && r[0]<=3 && typeof r[1]==='string' && typeof r[2]==='string' && Number.isFinite(r[3]) && r[3]>0 && Number.isFinite(r[5]) && r[5]>0 && ['г','мл','шт'].includes(r[6])) : [];
 const products = {
   chicken: ['Филе куриной грудки', 'г', [450, 450, 500], [219, 209, 279]],
   oil: ['Растительное масло', 'мл', [1000, 900, 500], [139, 155, 199]],
@@ -169,18 +173,21 @@ const recipes = [
 ];
 const filterLabels = {pan:'На сковороде', legumes:'С бобовыми', oven:'В духовке'};
 const wellnessRecipes = recipes.filter(recipe => recipe.wellness);
+function validManualValue(n) {
+  return Number.isFinite(n) && n >= 0.01 && n <= 100000 && Math.abs(n*100-Math.round(n*100)) < 1e-8;
+}
 function readPreferences() {
   try {
     const data = JSON.parse(localStorage.getItem('meal-preview')) || {};
     return {
-      home: Array.isArray(data.home) ? data.home : ['oil','salt','paprika'],
-      favorites: Array.isArray(data.favorites) ? data.favorites : [],
+      home: Array.isArray(data.home) ? [...new Set(data.home.filter(key => typeof key === 'string'))] : [],
+      favorites: Array.isArray(data.favorites) ? [...new Set(data.favorites.filter(key => typeof key === 'string'))] : [],
       preferred: Object.fromEntries(Object.entries(data.preferred || {}).filter(([,shop]) => [0,1,2].includes(shop))),
-      city: String(data.city || 'Химки'),
-      district: String(data.district ?? 'Ивакино'),
+      city: typeof data.city==='string' && data.city.trim() && data.city.length<=45 ? data.city.trim() : 'Химки',
+      district: typeof data.district==='string' && data.district.length<=45 ? data.district.trim() : 'Ивакино',
       portions: Number.isInteger(data.portions) && data.portions >= 1 && data.portions <= 12 ? data.portions : 2,
-      offers: Array.isArray(data.offers) ? data.offers.filter(offer => offer && typeof offer.key === 'string' && [0,1,2].includes(offer.shop) && Number.isFinite(offer.price) && offer.price > 0 && Number.isFinite(offer.size) && offer.size > 0) : [],
-      budget: Number.isFinite(data.budget) && data.budget > 0 ? data.budget : 0,
+      offers: Array.isArray(data.offers) ? data.offers.filter(offer => offer && typeof offer.key==='string' && offer.key.length>0 && offer.key.length<=128 && [0,1,2].includes(offer.shop) && typeof offer.point==='string' && offer.point.trim().length>0 && offer.point.length<=100 && (offer.brand===undefined || typeof offer.brand==='string' && offer.brand.length<=60) && typeof offer.area==='string' && offer.area.length<=256 && typeof offer.date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(offer.date) && validManualValue(offer.price) && validManualValue(offer.size)).map(offer=>({key:offer.key,shop:offer.shop,point:offer.point,brand:offer.brand||'',area:offer.area,date:offer.date,price:offer.price,size:offer.size})) : [],
+      budget: Number.isFinite(data.budget) && data.budget > 0 && data.budget <= 100000 ? data.budget : 0,
     };
   } catch {
     return {};
@@ -188,15 +195,17 @@ function readPreferences() {
 }
 const saved = readPreferences();
 const state = {
-  home: ['oil','salt','paprika'], favorites: [], preferred: {}, offers: [], city:'Химки', district:'Ивакино', ...saved,
+  home: [], favorites: [], preferred: {}, offers: [], city:'Химки', district:'Ивакино', ...saved,
   portions: saved.portions || 2, budget: saved.budget || 0, filters: new Set(), withPhoto: false, query: '', wellnessQuery: '',
 };
+let planServingContext=null;
 const persist = () => {
-  const {home, favorites, preferred, city, district, portions, budget, offers} = state;
+  const {home,favorites,preferred,city,district,budget,offers}=state;
+  const portions=planServingContext?.defaultPortions??state.portions;
   try {
     localStorage.setItem('meal-preview', JSON.stringify({home, favorites, preferred, city, district, portions, budget, offers}));
   } catch {
-    document.querySelector('footer span:last-child').textContent = 'Настройки доступны до закрытия страницы';
+    footerNotice('Настройки доступны до закрытия страницы');
   }
 };
 const esc = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -204,22 +213,46 @@ const wholeRubles = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:0});
 const rublesAndKopecks = new Intl.NumberFormat('ru-RU', {minimumFractionDigits:2, maximumFractionDigits:2});
 const money = value => (Number.isInteger(value) ? wholeRubles : rublesAndKopecks).format(value) + ' ₽';
 const main = document.querySelector('#main');
+const footerNotes = new Set([...(catalogData.length?[]:['Основной каталог временно недоступен']), ...(deliveryData.length?['Яндекс Еда · цены от 30.12.2026']:['База цен временно недоступна'])]);
+function footerNotice(message) {
+  if (message) footerNotes.add(message);
+  document.querySelector('footer span:last-child').textContent = [...footerNotes].join(' · ');
+}
+footerNotice();
+function safeExternalUrl(value) {
+  if (typeof value !== 'string') return '';
+  try { const url=new URL(value); return url.protocol==='https:' ? url.href : ''; } catch { return ''; }
+}
+function focusNode(node) {
+  if (!node) return;
+  if (!node.matches('a,button,input,select,summary,[tabindex]')) node.tabIndex=-1;
+  node.focus({preventScroll:true});
+}
+function renderKeepingSearchDraft({clearBudget=false,clearQuery=false}={}) {
+  const form=main.querySelector('#search-form'); const draft=form?new FormData(form):null;
+  render(false); const next=main.querySelector('#search-form');
+  if (draft && next) for (const [name,value] of draft) {
+    if(name==='budget'&&clearBudget||name==='query'&&clearQuery)continue;
+    if(next.elements[name])next.elements[name].value=value;
+  }
+}
 const place = document.querySelector('#place');
 const locationDialog = document.querySelector('#location-dialog');
 let recipeReturn = 'search';
 
-function photo(recipe, column, label, extra = '') {
+function photo(recipe, column, label, extra = '', decorative = false) {
   const [sheet, row] = recipe.photo || ['original', recipes.indexOf(recipe)];
-  return `<div class="photo ${extra}" data-sheet="${sheet}" role="img" aria-label="${esc(label)}" style="--column:${column};--row:${row}"><i aria-hidden="true"></i></div>`;
+  return `<div class="photo ${extra}" data-sheet="${sheet}" ${decorative ? 'aria-hidden="true"' : `role="img" aria-label="${esc(label)}"`} style="--column:${column};--row:${row}"><i aria-hidden="true"></i></div>`;
 }
 
-function ingredients(recipe) {
-  return recipe.base.map(([id, amount]) => [id, Math.round(amount * state.portions / 2 * 10) / 10]);
+function ingredients(recipe, portions=state.portions) {
+  return recipe.base.map(([id, amount]) => [id, Math.round(amount * portions / 2 * 10) / 10]);
 }
 
+function packCount(amount,size){const ratio=amount/size;const rounded=Math.round(ratio);return Math.max(1,Math.abs(ratio-rounded)<=Number.EPSILON*Math.max(1,Math.abs(ratio))*4?rounded:Math.ceil(ratio));}
 function packageFor(id, amount, shop) {
   const [name, unit, sizes, costs] = products[id];
-  const count = Math.ceil(amount / sizes[shop]);
+  const count = packCount(amount, sizes[shop]);
   const brand = demoBrands[id]?.[shop];
   return {id, name, brand, shop, count, size:sizes[shop], unit, price:costs[shop] * count};
 }
@@ -253,10 +286,13 @@ const categoryLabels = {
   main:'Основное блюдо', soup:'Суп', dessert:'Десерт', snack:'Закуска', breakfast:'Завтрак',
   bread:'Выпечка', side:'Гарнир', salad:'Салат', sauce:'Соус', drink:'Напиток',
 };
-const worldById = new Map(worldCatalog.map(recipe => [recipe.id, recipe]));
+const worldById = new Map(catalogData.map(recipe => [recipe.id, recipe]));
 const normalizeSearch = value => String(value || '').toLowerCase().replace(/ё/g, 'е')
   .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-const searchAliases = {'картошка':'картофель', 'картошкой':'картофель', 'картошку':'картофель', 'сирники':'сырники'};
+const searchAliases = Object.assign(Object.create(null), Object.fromEntries(Object.entries({
+  'картофель':['картошка','картошкой','картошку','картошки','картошке','картошек','картофелем','картофеля','картофелю','картофеле'],
+  'сырники':['сирники'],'яйцо':['яйца','яиц','яйцом','яйцу'],'сыр':['сыра','сыры','сыром','сыру'],'рис':['риса','рисом','рису'],'лук':['лука','луком','луку'],'перец':['перца','перцем','перцу','перце'],'соль':['соли','солью'],'мед':['меда','медом','меду'],'говядина':['говядиной'],
+}).flatMap(([base,forms])=>forms.map(form=>[form,base]))));
 const wordMatches = (word, entry) => word === entry ||
   (word.length >= 5 && entry.startsWith(word) && entry.length - word.length <= 2);
 
@@ -268,7 +304,7 @@ function searchWords(value) {
       : word);
 }
 
-const catalogSearch = worldCatalog.map(recipe => ({
+const catalogSearch = catalogData.map(recipe => ({
   recipe,
   title: searchWords([recipe.name, recipe.en, recipe.id === 'u-mercimek-corbasi' ? 'чечевичный суп суп из чечевицы' : ''].filter(Boolean).join(' ')),
   tags: searchWords([categoryLabels[recipe.category], recipe.country].filter(Boolean).join(' ')),
@@ -341,34 +377,34 @@ const failedPhotos = new Set();
 
 function hasCatalogPhoto(recipe) {
   return Boolean(homeStepPhotos[recipe.id] || homeCoverPhotos[recipe.id] ||
-    recipe.photo && !failedPhotos.has(recipe.id));
+    safeExternalUrl(recipe.photo?.url) && !failedPhotos.has(recipe.id));
 }
 
-function catalogPhoto(recipe, extra = '') {
+function catalogPhoto(recipe, extra = '', decorative=false) {
   const step = homeStepPhotos[recipe.id];
   const local = homeCoverPhotos[recipe.id] ||
     (step && [step[0], step[1] + (recipe.id === 'u-appelkaka' ? 4 : recipe.steps.length - 1)]);
   if (local) {
     const frame = local[1];
-    return `<div class="photo step-photo ${extra}" role="img" aria-label="${esc(recipe.name)}"
+    return `<div class="photo step-photo ${extra}" ${decorative ? 'aria-hidden="true"' : `role="img" aria-label="${esc(recipe.name)}"`}
       style="--step-sheet:url('${local[0]}.jpg');--column:${frame % 4};--row:${Math.floor(frame / 4)}"><i aria-hidden="true"></i></div>`;
   }
-  if (!recipe.photo || failedPhotos.has(recipe.id)) return '';
-  return `<div class="photo catalog-photo ${extra}" data-category="${recipe.category}">
-    <img src="${esc(recipe.photo.url)}" data-recipe-photo="${recipe.id}" alt="${esc(recipe.photo.alt || recipe.name)}"
+  if (!safeExternalUrl(recipe.photo?.url) || failedPhotos.has(recipe.id)) return '';
+  return `<div class="photo catalog-photo ${extra}" data-category="${esc(recipe.category)}">
+    <img src="${esc(safeExternalUrl(recipe.photo.url))}" data-recipe-photo="${esc(recipe.id)}" alt="${decorative?'':esc(recipe.photo.alt||recipe.name)}"
       loading="${extra ? 'eager' : 'lazy'}" decoding="async" referrerpolicy="no-referrer">
   </div>`;
 }
 
 function catalogCredit(recipe) {
   const photoCredit = homeStepPhotos[recipe.id] || homeCoverPhotos[recipe.id] ? '<p class="hint">Изображение блюда создано ИИ.</p>' : recipe.photo
-    ? `<p class="hint">Фото · ${esc(recipe.photo.author)} · ${esc(recipe.photo.license)} · <a href="${esc(recipe.photo.source || recipe.photo.url)}" target="_blank" rel="noopener">источник снимка</a></p>`
+    ? `<p class="hint">Фото · ${esc(recipe.photo.author)} · ${esc(recipe.photo.license)} · <a href="${esc(safeExternalUrl(recipe.photo.source||recipe.photo.url)||safeExternalUrl(recipe.photo.url)||'#')}" target="_blank" rel="noopener">источник снимка</a></p>`
     : '';
   if (!recipe.source) {
     return `<p class="hint recipe-source">Рецепт и данные · <a href="https://theunitools.com/ru/data" target="_blank" rel="noopener">UniTools</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Адаптировано для каталога.</p>${photoCredit}`;
   }
   const credit = recipe.id === 'w-177da33f6d5795' ? 'Адаптированный рецепт' : 'Машинный перевод';
-  return `<p class="hint recipe-source">${credit} · <a href="${esc(recipe.source)}" target="_blank" rel="noopener">оригинал в Викиучебнике</a> · <a href="${esc(recipe.source)}?action=history" target="_blank" rel="noopener">авторы</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>.</p>${photoCredit}`;
+  return `<p class="hint recipe-source">${credit} · <a href="${esc(safeExternalUrl(recipe.source)||'#')}" target="_blank" rel="noopener">оригинал в Викиучебнике</a> · <a href="${esc(safeExternalUrl(recipe.source)?safeExternalUrl(recipe.source)+'?action=history':'#')}" target="_blank" rel="noopener">авторы</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>.</p>${photoCredit}`;
 }
 
 function stepWord(count) {
@@ -384,27 +420,31 @@ function renderFavorites() {
     const chicken = recipes.find(item => item.id === id);
     return chicken ? culinaryCard(chicken, false) : '';
   }).join('');
-  main.innerHTML = `<section class="aux"><div class="section-head"><h2>Избранное</h2></div>
+  main.innerHTML = `<section class="aux"><div class="section-head"><h1>Избранное</h1></div>
     ${cards ? `<div class="grid">${cards}</div>` : '<div class="panel"><p>Нажми «Сохранить рецепт» в карточке блюда, чтобы найти его здесь.</p><a class="back" href="#search">Выбрать рецепт →</a></div>'}</section>`;
 }
 
 function catalogTime(recipe) {
-  if (Number.isFinite(recipe.time)) return `${recipe.time} мин`;
-  return recipe.time ? esc(recipe.time) : '';
+  if(Number.isFinite(recipe.time)){
+    const knownWait=typeof recipe.waiting==='string'?esc(recipe.waiting):{'u-gravlaks':'выдержка 48 ч в холодильнике','u-pizza-margherita':'ферментация около 24 ч','u-sauerbraten':'маринование 3–5 дней','u-tiramisu':'охлаждение не менее 6 ч'}[recipe.id];
+    const longestStep=Math.max(0,...recipe.steps.map(step=>Array.isArray(step)&&Number.isFinite(step[1])?step[1]:0));
+    return `≈ ${recipe.time} мин по источнику${knownWait?' + '+knownWait:longestStep>recipe.time?' · есть длительные этапы':''}`;
+  }
+  return recipe.waiting ? 'Общее время неизвестно · ожидание '+esc(recipe.waiting) : recipe.time ? esc(recipe.time) : '';
 }
 
 function catalogCard(recipe) {
   const meta = [catalogTime(recipe) || recipe.steps.length + ' ' + stepWord(recipe.steps.length), recipe.country && esc(recipe.country)].filter(Boolean);
   return `<a class="card" href="#recipe/${esc(recipe.id)}" data-recipe-link>
-    ${catalogPhoto(recipe)}
-    <div class="card-info"><p class="category">${categoryLabels[recipe.category]}</p><h3 lang="${recipe.lang}">${esc(recipe.name)}</h3>
+    ${catalogPhoto(recipe,'',true)}
+    <div class="card-info"><p class="category">${categoryLabels[recipe.category]}</p><h3 lang="${esc(recipe.lang||'ru')}">${esc(recipe.name)}</h3>
     <div class="card-meta"><span>${meta.join(' · ')}</span><strong>Рецепт →</strong></div></div>
   </a>`;
 }
 
 function culinaryCard(recipe, wellness, suggestion = false) {
   return `<a class="card" href="#recipe/${recipe.id}" data-recipe-link>
-    ${photo(recipe, 0, 'Куриная грудка ' + recipe.name.toLowerCase())}
+    ${photo(recipe,0,'Куриная грудка '+recipe.name.toLowerCase(),'',true)}
     <div class="card-info"><h3>${suggestion ? `Курица ${recipe.name.toLowerCase()}` : recipe.name}</h3><p class="hint">${wellness ? recipe.wellness : recipe.subtitle}</p>
     <div class="card-meta"><span>${recipe.time} мин · ${state.portions} порц.</span><strong>Рецепт →</strong></div>
     </div></a>`;
@@ -419,35 +459,36 @@ function renderDiscovery(wellness) {
   const words = searchWords(query);
   const curated = activeCulinary.filter(recipe => {
     if (wellness && ![...state.filters].every(filter => recipe.filters.includes(filter))) return false;
-    if (!query) return wellness;
+    if (!query) return wellness || Boolean(state.budget) || Boolean(window.MealCooking?.hasActiveFilters?.());
     if (chickenQuery) return true;
     const terms = searchWords(['курица куриная грудка кубиками филе', recipe.name, recipe.subtitle,
       ...recipe.base.map(([id]) => products[id][0])].join(' '));
     return words.length > 0 && words.every(word => terms.some(term => wordMatches(word, term)));
   }).sort((a,b) => Number(state.favorites.includes(b.id)) - Number(state.favorites.includes(a.id)));
-  const exploring = !wellness && !query;
+  const exploring = !wellness && !query && !state.budget && !window.MealCooking?.hasActiveFilters?.();
   const matches = exploring ? highlights : wellness
     ? (query ? searchWorld(query) : Object.keys(balancedCatalog).map(id => worldById.get(id)).filter(Boolean))
-      .filter(recipe => Object.hasOwn(balancedCatalog, recipe.id) &&
+      .filter(recipe => Object.prototype.hasOwnProperty.call(balancedCatalog, recipe.id) &&
         [...state.filters].every(filter => balancedCatalog[recipe.id].includes(filter)))
-    : isExactChickenCollection ? [] : searchWorld(query);
+    : isExactChickenCollection ? [] : query ? searchWorld(query) : catalogData;
   const results = state.withPhoto && !wellness && !exploring ? matches.filter(hasCatalogPhoto) : matches;
   const featuredChicken = exploring ? highlights.find(recipe => !worldById.has(recipe.id)) : curated[0] || (wellness ? recipes[2] : null);
   const featuredWorld = results.find(hasCatalogPhoto);
-  const featured = featuredChicken ? photo(featuredChicken, 0, featuredChicken.name, 'hero-art')
-    : (featuredWorld && catalogPhoto(featuredWorld, 'hero-art')) || photo(recipes[0], 0, recipes[0].name, 'hero-art');
+  const featured = featuredChicken ? photo(featuredChicken,0,featuredChicken.name,'hero-art',true)
+    : (featuredWorld && catalogPhoto(featuredWorld,'hero-art',true)) || photo(recipes[0],0,recipes[0].name,'hero-art',true);
   const priceFilter = recipe => !state.budget || !shoppingItems(recipe).length ||
     priceBaskets(recipe).some(offer => offer.total <= state.budget);
-  const filteredCurated = exploring ? curated : curated.filter(priceFilter);
-  const filteredResults = exploring ? results : results.filter(priceFilter);
+  const filteredCurated = exploring ? curated : applyPersonalFilters(curated.filter(priceFilter));
+  const filteredResults = exploring ? results : applyPersonalFilters(results.filter(priceFilter));
   const resultCount = filteredCurated.length + filteredResults.length;
   const heading = exploring || wellness && !query ? 'Идеи на сегодня' : 'Результаты поиска';
   main.innerHTML = `<section class="hero">
     ${featured}
     <h1>${wellness ? 'ЗОЖ на каждый день' : 'Что готовим сегодня?'}</h1>
-    <p>${wellness ? 'Блюда с овощами, бобовыми и другими источниками белка. Выбери способ приготовления или найди ингредиент.' : `В каталоге ${new Intl.NumberFormat('ru-RU').format(worldCatalog.length + recipes.length)} рецептов. Ищи по блюду или ингредиентам.`}</p>
+    <p>${wellness ? 'Блюда с овощами, бобовыми и другими источниками белка. Выбери способ приготовления или найди ингредиент.' : `В каталоге ${new Intl.NumberFormat('ru-RU').format(catalogData.length + recipes.length)} рецептов. Ищи по блюду или ингредиентам.`}</p>
     ${searchForm(wellness)}
   </section>
+  ${window.MealCooking?.renderFilters?.(MealApp)||''}
   <section id="results" aria-labelledby="results-title">
     <div class="section-head"><h2 id="results-title">${heading}</h2>
       ${exploring ? '<button class="muted-button" type="button" data-shuffle>Другие идеи</button>' : `<p class="hint">Рецептов: ${resultCount}</p>`}
@@ -455,10 +496,10 @@ function renderDiscovery(wellness) {
     ${wellness ? `<div class="filters search-filters">${Object.entries(filterLabels).map(([id,label]) => `<button class="chip" data-filter="${id}" aria-pressed="${state.filters.has(id)}">${label}</button>`).join('')}</div>` : ''}
     ${!exploring && !wellness ? '<button class="reset-link" data-reset-search>← К идеям на сегодня</button>' : ''}
     ${!exploring && !wellness ? `<button class="chip" data-with-photo aria-pressed="${state.withPhoto}">Только с фото</button>` : ''}
-    ${state.budget ? '<p class="hint search-note">В бюджете учтены полные корзины по сохранённым ценам, включая Яндекс Еду за 30.12.2026.</p><button class="reset-link" data-clear-budget>Убрать бюджет</button>' : ''}
+    ${state.budget ? `<p class="hint search-note">Только блюда с полными корзинами по сохранённым ценам (или все продукты дома). ${esc(activeSnapshotLabel() || 'Автоматическая база цен недоступна.')} Неизвестные цены не считаются нулевыми.</p><button class="reset-link" data-clear-budget>Убрать бюджет</button>` : ''}
     <div class="grid">${filteredCurated.map(recipe => culinaryCard(recipe, wellness)).join('')}${filteredResults.slice(0,resultLimit).map(recipe => worldById.has(recipe.id) ? catalogCard(recipe) : culinaryCard(recipe, false, true)).join('')}</div>
     ${filteredResults.length > resultLimit ? '<button class="muted-button more-results" type="button" data-more>Показать ещё</button>' : ''}
-    ${resultCount ? '' : `<div class="panel"><p>${state.budget ? 'Нет рецептов с полной корзиной в пределах бюджета. Убери бюджет или внеси цены в разделе «Покупки» в рецепте.' : 'Ничего не найдено. Попробуй другое название или ингредиент.'}</p>${wellness ? '<button class="muted-button" data-reset-search>Сбросить фильтры</button>' : ''}</div>`}
+    ${resultCount ? '' : `<div class="panel"><p>${state.budget ? 'Нет рецептов с подтверждённой полной корзиной в пределах бюджета. Возможно, не хватает цен или точных количеств. Убери бюджет или внеси цены в разделе «Покупки» в рецепте.' : 'Ничего не найдено. Попробуй другое название или ингредиент.'}</p>${wellness ? '<button class="muted-button" data-reset-search>Сбросить фильтры</button>' : ''}</div>`}
   </section>`;
 }
 
@@ -490,10 +531,11 @@ function renderRecipe(recipe) {
         <label>Порции<input name="portions" type="number" min="1" max="12" value="${state.portions}" required></label>
         <button class="muted-button">Обновить</button>
       </form>
+      ${planServingContext?'<p class="hint">Порции из недельного плана. Изменения здесь не изменяют сам план.</p>':''}
       <p class="hint">Примерно на порцию · ${recipe.nutrition}</p>
       <p class="recipe-source hint">Идея рецепта · <a href="${recipe.source[1]}" target="_blank" rel="noopener">${recipe.source[0]} ↗</a></p>
       <div class="actions"><a class="primary" href="#cook/${recipe.id}/1">Начать готовить →</a>
-      <button class="chip" data-favorite="${recipe.id}" aria-pressed="${state.favorites.includes(recipe.id)}">${state.favorites.includes(recipe.id) ? 'Сохранено' : 'Сохранить рецепт'}</button></div>
+      <button class="chip" data-favorite="${recipe.id}" aria-pressed="${state.favorites.includes(recipe.id)}">${state.favorites.includes(recipe.id) ? 'Сохранено' : 'Сохранить рецепт'}</button><a class="chip" href="#plan/${recipe.id}">В меню недели</a></div>
     </div>
     ${photo(recipe, 0, recipe.name)}
   </section>
@@ -547,6 +589,7 @@ function renderCook(recipe, page) {
     <div class="panel"><p class="hint">Шаг ${index + 1} из ${recipe.steps.length} · ${recipe.name}</p>
       <h1>${title}</h1>${photo(recipe, index + 1, title)}
       <p class="measure">${text}</p>
+      ${window.MealCooking?.renderTimer?.(MealApp,recipe,index)||''}
       ${last ? '<p class="hint">Источник температуры · <a href="https://www.foodsafety.gov/food-safety-charts/safe-minimum-internal-temperatures" target="_blank" rel="noopener">FoodSafety.gov</a></p>' : ''}
       <div class="actions">${index ? `<a class="muted-button" href="#cook/${recipe.id}/${index}">← Назад</a>` : '<span></span>'}
       <a class="primary" href="${last ? `#recipe/${recipe.id}` : `#cook/${recipe.id}/${index + 2}`}">${last ? 'Готово' : 'Дальше →'}</a></div>
@@ -554,26 +597,32 @@ function renderCook(recipe, page) {
 }
 
 const unitNames = {g:'г', kg:'кг', ml:'мл', l:'л', tsp:'ч. л.', tbsp:'ст. л.', piece:'шт.', pinch:'щепотка', clove:'зубч.', sprig:'вет.', slice:'ломт.'};
-const fraction = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2});
+const roundedFraction = new Intl.NumberFormat('ru-RU', {maximumFractionDigits:2});
+const fraction = {format(n) {
+  return n>0 && n<0.01 ? n.toLocaleString('ru-RU',{maximumSignificantDigits:3}) : roundedFraction.format(n);
+}};
+const sharedPantry=new Map([['растительное масло','oil'],['подсолнечное масло','oil'],['масло растительное','oil'],['масло подсолнечное','oil'],['соль','salt'],['паприка','paprika'],['паприка молотая','paprika'],['чеснок','garlic']]);
+function pantryKey(name,key){return sharedPantry.get(normalizeSearch(name))||key;}
+function pantryHas(name,key){return state.home.includes(key)||state.home.includes(pantryKey(name,key));}
 
-function shoppingItems(recipe) {
+function shoppingItems(recipe, portions=state.portions, {includeHome=false}={}) {
   if (recipe.base) {
-    return ingredients(recipe).filter(([id]) => !state.home.includes(id)).map(([id, amount]) => {
+    return ingredients(recipe,portions).filter(([id]) => includeHome || !state.home.includes(id)).map(([id, amount]) => {
       const [name, unit] = products[id];
       return {key: id, name, unit, amount};
     });
   }
-  const ratio = Number(recipe.servings) > 0 ? state.portions / Number(recipe.servings) : 1;
+  const ratio = Number(recipe.servings) > 0 ? portions / Number(recipe.servings) : 1;
   return recipe.ingredients.flatMap((item, index) => {
-    if (!Array.isArray(item)) return [{key: recipe.id + '/' + index, name: item, unit: 'шт.', amount: null}];
+    const key=recipe.id+'/'+index;
+    if(!Array.isArray(item))return includeHome||!pantryHas(item,key)?[{key,name:item,unit:'шт.',amount:null}]:[];
     const [name, quantity, unit, rule] = item;
     const multiplier = rule === 'fixed' ? 1 : rule === 'damped' ? Math.sqrt(ratio) : ratio;
     const conversion = ['kg', 'l'].includes(unit) ? 1000 : 1;
     const saleUnit = {kg:'г', l:'мл'}[unit] || unitNames[unit] || 'шт.';
-    const key = recipe.id + '/' + index;
-    if (state.home.includes(key)) return [];
+    if(!includeHome&&pantryHas(name,key))return [];
     return [{key, name, unit: saleUnit, amount: quantity === null ? null : quantity * multiplier * conversion}];
-  }).filter(item => !state.home.includes(item.key));
+  });
 }
 
 const areaKey = () => JSON.stringify([normalizeSearch(state.city), normalizeSearch(state.district)]);
@@ -582,11 +631,30 @@ const today = () => new Date().toLocaleDateString('sv-SE');
 const deliveryPoints = ['Ивакино, 33А', 'Береговая, 1А', 'Береговая, 1А', 'Ивакино, 8К'];
 const deliveryNames = ['Магнит', 'Пятёрочка', 'ВкусВилл Экспресс'];
 const snapshotLabel = 'Яндекс Еда · 30.12.2026';
-const priceCatalog = deliveryPrices.map(([pointId, category, name, price, oldPrice, size, unit]) => ({
+const priceCatalog = deliveryData.map(([pointId, category, name, price, oldPrice, size, unit]) => ({
   shop: Math.min(pointId, 2), pointId, point: deliveryPoints[pointId], category, name,
   price, oldPrice, size, unit, search: normalizeSearch(name)
 }));
-const priceView = {query:'', point:'', limit:40};
+const priceView={query:'',point:'',limit:40};
+const currentLocation=()=>({city:state.city,district:state.district});
+let activePriceMemo;
+function importedSnapshot(){return window.MealPriceImport?.getMatchingSnapshot?.(currentLocation(),normalizeSearch)||null;}
+function activePriceRows(allowArchiveOutside=false){
+  if(!activePriceMemo){const imported=importedSnapshot();const rows=imported?window.MealPriceImport.getMatchingRows(currentLocation(),normalizeSearch):null;activePriceMemo={imported,rows:rows||null};}
+  if(activePriceMemo.imported)return activePriceMemo.rows||[];
+  return inDeliveryArea()||allowArchiveOutside?priceCatalog:[];
+}
+function snapshotAgeLabel(date){const age=Math.floor((Date.parse(today()+'T00:00:00Z')-Date.parse(date+'T00:00:00Z'))/86400000);return age>7?' · старше 7 дней':'';}
+function activeSnapshotLabel(){
+  const im=importedSnapshot();
+  return im?`Импорт ${im.source.label} · ${im.date} (снимок, не актуальные цены)${snapshotAgeLabel(im.date)}` : inDeliveryArea() && deliveryData.length ? snapshotLabel+' (архив)' : '';
+}
+function shopLabel(row){return row.shopName||deliveryNames[row.shop]||shops[row.shop]||'Магазин';}
+function displayPoint(row){return `${shopLabel(row)} · ${row.point}`;}
+function currentOffers(items){
+  const wanted=new Map(items.filter(item=>item&&Number.isFinite(item.amount)&&item.amount>0).map(item=>[item.key,item]));
+  return state.offers.filter(o=>o.area===areaKey()&&o.date===today()&&wanted.has(o.key)).map(o=>({...o,shopName:shops[o.shop],sourceLabel:'Ручная запись',snapshotDate:o.date,total:packCount(wanted.get(o.key).amount,o.size)*o.price})).concat(deliveryOffers([...wanted.values()]));
+}
 
 const breastFillet = /^(кубики из филе грудки петелинка|филе (куриное петелинка без кожи|цыпленка бройлера (петелинка малое|латифа халяль без кожи)|вкусвилл грудки цыпленка бройлера вес|грудки цыпленка (халяль вес|на зерновом откорме)))/;
 
@@ -594,34 +662,37 @@ function priceRows() {
   const words = normalizeSearch(priceView.query).split(' ');
   const breast = words.some(w => /^грудк/.test(w)) && !words.some(w => /^индей/.test(w));
   const terms = breast ? words.filter(w => !/^(грудк|курин|куриц|цыплен|кубик)/.test(w)) : words;
-  const matches = priceCatalog.filter(item =>
-    (!priceView.point || item.pointId === Number(priceView.point)) &&
-    (!breast || breastFillet.test(item.search) || /^грудка куриная петелинка/.test(item.search)) &&
+  const rows=activePriceRows(true);
+  const matches = rows.filter(item =>
+    (!priceView.point || String(item.pointId) === String(priceView.point)) &&
+    (!breast || breastFillet.test(item.search) || /^грудка куриная петелинка/.test(item.search) || item.imported&&/грудк/.test(item.search)&&/курин|куриц|цыплен/.test(item.search)) &&
     terms.every(word => item.search.includes(word)));
   if (breast) matches.sort((a,b) => {
     const rank = item => words.some(w => w.startsWith('кубик')) && item.search.startsWith('кубики') ? 0 : 1;
     return rank(a)-rank(b) || a.price/a.size-b.price/b.size;
   });
   const visible = matches.slice(0, priceView.limit);
-  return `<p class="hint" role="status">Найдено предложений · ${matches.length}</p>
-    <ul class="price-list">${visible.map(item => {
+  const status=main.querySelector('#price-status');if(status)status.textContent=`Найдено предложений · ${matches.length}`;
+  return `<ul class="price-list">${visible.map(item => {
       const rate = item.unit === 'шт' ? '' : ' · ' + money(item.price * 1000 / item.size) + (item.unit === 'г' ? '/кг' : '/л');
-      return `<li><div>${esc(item.name)}<small class="product-meta">${deliveryNames[item.shop]} · ${item.point}</small>
+      return `<li><div>${esc(item.name)}<small class="product-meta">${esc(displayPoint(item))}</small>
         <small class="product-meta">${fraction.format(item.size)} ${item.unit}${rate}</small></div>
         <strong>${money(item.price)}${item.oldPrice ? `<del>${money(item.oldPrice)}</del>` : ''}</strong></li>`;
     }).join('')}</ul>
     ${matches.length > visible.length ? '<button class="muted-button" data-next-prices>Показать ещё</button>' : ''}`;
 }
 
-function renderPriceCatalog() {
-  main.innerHTML = `<section class="panel aux"><h1>Цены в Химках</h1>
-    <p class="hint">${snapshotLabel}. Цены доставки по указанным адресам. Акции и наличие могли измениться.</p>
-    <form class="price-search" id="price-search">
-      <label>Товар или марка<input type="search" name="product" maxlength="100" placeholder="Например, творог" value="${esc(priceView.query)}"></label>
-      <label>Витрина и адрес доставки<select name="point"><option value="">Все адреса</option>
-        ${deliveryPoints.map((point,i) => `<option value="${i}" ${String(i) === priceView.point ? 'selected' : ''}>${deliveryNames[Math.min(i,2)]} · ${point}</option>`).join('')}
-      </select></label>
-    </form><div id="price-results">${priceRows()}</div></section>`;
+function renderPriceCatalog(){
+  const snapshot=importedSnapshot(),rows=activePriceRows(true);
+  const points=[...new Map(rows.map(row=>[String(row.pointId),displayPoint(row)])).entries()];
+  if(priceView.point&&!points.some(([id])=>id===priceView.point))priceView.point='';
+  main.innerHTML=`<section class="panel aux"><h1>${snapshot?'Цены · '+esc(snapshot.city):'Цены в Химках'}</h1>
+    <p class="hint">${snapshot?`Импортированный снимок: ${esc(snapshot.source.label)} · ${esc(snapshot.date)}${snapshotAgeLabel(snapshot.date)}. ${esc(snapshot.city)} · ${esc(snapshot.district)}. Цены не проверяются в реальном времени.`:deliveryData.length?`Архивный снимок: ${snapshotLabel}. Цены доставки в Ивакино по указанным адресам. Акции и наличие могли измениться.${inDeliveryArea()?'':' Это не цены рядом с выбранным местом.'}`:'База цен временно недоступна.'}</p>
+    <p><a class="back" href="#price-import">Импортировать или обновить базу цен →</a></p>
+    <form class="price-search" id="price-search"><label>Товар или марка<input type="search" name="product" maxlength="100" placeholder="Например, творог" value="${esc(priceView.query)}"></label>
+    <label>Витрина и адрес доставки<select name="point"><option value="">Все адреса</option>${points.map(([id,label])=>`<option value="${esc(id)}" ${id===priceView.point?'selected':''}>${esc(label)}</option>`).join('')}</select></label></form>
+    <p id="price-status" class="hint" role="status" aria-live="polite"></p><div id="price-results"></div></section>`;
+  main.querySelector('#price-results').innerHTML=priceRows();
 }
 
 const productRules = [
@@ -675,77 +746,76 @@ const productRules = [
   [/^творог( 5 9)?$/, /^творог (станция молочная 5|вкуснотеево 5|искренне ваш рассыпчатый 5|для сырников 5|простоквашино 5|вкусвилл (5|9)|5 вкусвилл) /],
   [/^сахар$/, /^сахар (белый|песок)/],
   [/^морковь$/, /^морковь вес/],
-  [/^гречка|^гречневая крупа$/, /^крупа гречневая ядрица/],
+  [/^(гречка|гречневая крупа)$/, /^крупа гречневая ядрица/],
   [/^томатная паста$/, /^паста томатная помидорка/],
   [/^свекла$/, /^свекла вес/],
   [/^(капуста|капуста белокочанная|белокочанная капуста)$/, /^капуста белокочанная вес/],
   [/^(помидоры|томаты)$/, /^томаты (вес|розовые вес)/],
   [/^спагетти$/, /^(спагетти вкусвилл|макароны макфа спагетти|макаронные изделия барилла barilla спагетти)/],
-  [/^сметана$/, /^сметана .* (10|15|20) /]
+  [/^сметана$/, /^сметана .* (10|15|20) /],
+  [/^(дрожжи сухие|сухие дрожжи|дрожжи сухие быстродействующие)$/, /^дрожжи .*сухие/],
+  [/^(моцарелла|сыр моцарелла)$/, /^сыр .*моцарелла/], [/^(тесто фило|фило)$/, /^тесто .*фило/],
+  [/^(сода|сода пищевая|пищевая сода)$/, /^сода пищевая/], [/^(разрыхлитель|разрыхлитель теста)$/, /^разрыхлитель теста/],
+  [/^кефир$/, /^кефир /], [/^(кокосовое молоко|молоко кокосовое)$/, /^молоко кокосовое /],
+  [/^(рис|рис для обжарки и помола|рис для подачи)$/, /^рис (?!.*(?:с овощами|готовый|каша))/],
+  [/^(рис басмати|басмати)$/, /^рис .*басмати/], [/^(рис жасмин|жасминовый рис)$/, /^рис .*жасмин/],
+  [/^(рис длиннозерный|длиннозерный рис)$/, /^рис .*длиннозерн/], [/^(рис круглозерный|круглозерный рис)$/, /^рис .*(?:круглозерн|круглый)/],
+  [/^изюм$/, /^изюм (?!.*(?:в шоколаде|глазурь))/], [/^тыква$/, /^тыква (?!пастеризованная)/]
 ];
-const matchesByName = new Map();
-function localMatches(item) {
-  const name = normalizeSearch(item.name);
-  if (!matchesByName.has(name)) {
-    const rule = productRules.find(([pattern]) => pattern.test(name));
-    const matches = rule ? priceCatalog.filter(row => rule[1].test(row.search) &&
-      !/терияки|нерафинированное|с добавлением|шоколадный|с ароматом/.test(row.search)) : [];
-    matchesByName.set(name, matches);
+const matchesByName=new Map();let matchingRows;
+function localMatches(item){
+  const rows=activePriceRows();if(rows!==matchingRows){matchingRows=rows;matchesByName.clear();}
+  const name=normalizeSearch(item.name);
+  if(!matchesByName.has(name)){
+    const rule=productRules.find(([pattern])=>pattern.test(name));
+    const matches=rows.filter(row=>{const rowName=row.search||normalizeSearch(row.name);if(row.imported&&rowName===name)return true;return (rule?rule[1].test(rowName):rowName===name)&&!/терияки|нерафинированное|с добавлением|шоколадный|с ароматом/.test(rowName);});
+    matchesByName.set(name,matches);
   }
   return matchesByName.get(name);
 }
-
-const inDeliveryArea = () => normalizeSearch(state.city) === 'химки' && normalizeSearch(state.district) === 'ивакино';
-function deliveryOffers(wanted) {
-  if (!inDeliveryArea()) return [];
-  return wanted.flatMap(item => {
-    const cheapest = new Map();
-    for (const row of localMatches(item)) {
-      if (!item.amount || (/^яйц/.test(row.search) && item.unit !== 'шт.')) continue;
-      const size = row.unit === item.unit ? row.size : item.unit === 'шт.' ?
-        Number(row.search.match(/(?:^| )(\d+) шт(?: |$)/)?.[1]) : 0;
-      if (!size) continue;
-      const total = Math.ceil(item.amount / size) * row.price;
-      if (cheapest.has(row.pointId) && cheapest.get(row.pointId).total <= total) continue;
-      cheapest.set(row.pointId, {key:item.key, shop:row.shop, point:row.point + ' · Яндекс Еда 30.12.2026',
-        price:row.price, size, brand:row.name, total});
+const inDeliveryArea=()=>normalizeSearch(state.city)==='химки'&&normalizeSearch(state.district)==='ивакино';
+function deliveryOffers(wanted){
+  if(!activePriceRows().length)return [];
+  return wanted.flatMap(item=>{
+    const cheapest=new Map();
+    for(const row of localMatches(item)){
+      if(!item.amount||(/^яйц/.test(row.search)&&item.unit!=='шт.'))continue;
+      const size=row.unit===item.unit?row.size:item.unit==='шт.'?(row.unit==='шт'?row.size:Number(row.search.match(/(?:^| )(\d+) шт(?: |$)/)?.[1])):row.unit==='мл'&&item.unit==='ч. л.'?row.size/5:row.unit==='мл'&&item.unit==='ст. л.'?row.size/15:0;
+      if(!size)continue;
+      const total=packCount(item.amount,size)*row.price;
+      if(cheapest.has(row.pointId)&&cheapest.get(row.pointId).total<=total)continue;
+      cheapest.set(row.pointId,{key:item.key,shop:row.shop,shopName:shopLabel(row),point:row.point+' · '+(row.imported?row.sourceLabel+' '+row.snapshotDate:'Яндекс Еда 30.12.2026'),pointId:row.pointId,price:row.price,size,packageSize:row.size,packageUnit:row.unit,brand:row.name,total,sourceLabel:row.sourceLabel||'Яндекс Еда',snapshotDate:row.snapshotDate||'2026-12-30'});
     }
     return [...cheapest.values()];
   });
 }
 
-function priceBaskets(recipe) {
-  const wanted = shoppingItems(recipe);
-  if (!wanted.length || wanted.some(item => item.amount === null)) return [];
-  const offers = state.offers.filter(offer => offer.area === areaKey() && offer.date === today()).concat(deliveryOffers(wanted));
-  const pricedItem = (item, offer) => {
-    const count = Math.ceil(item.amount / offer.size);
-    return {...item, ...offer, count, total: Math.round(offer.price * 100) * count};
-  };
-  const full = shops.flatMap((_, shop) => {
-    const groups = new Map();
-    for (const offer of offers) {
-      if (offer.shop !== shop) continue;
-      if (!groups.has(offer.point)) groups.set(offer.point, new Map());
-      groups.get(offer.point).set(offer.key, offer);
-    }
-    return [...groups].flatMap(([point, group]) => {
-      if (!wanted.every(item => group.has(item.key))) return [];
-      const items = wanted.map(item => pricedItem(item, group.get(item.key)));
-      return [{shop, point, items, total: items.reduce((sum, item) => sum + item.total, 0) / 100}];
-    });
-  }).sort((a, b) => a.total - b.total);
-  const choices = wanted.map(item => offers.filter(offer => offer.key === item.key)
-    .map(offer => pricedItem(item, offer)).sort((a, b) => a.total - b.total));
-  if (choices.some(options => !options.length)) return full;
-  const cheapest = choices.map(options => options[0]);
-  const preferred = choices.map(options =>
-    options.find(item => item.shop === state.preferred[item.key]) || options[0]);
-  const sum = items => items.reduce((total, item) => total + item.total, 0) / 100;
-  const mixed = {label:'В нескольких точках', items:cheapest, total:sum(cheapest)};
-  const personal = {label:'По твоим предпочтениям', items:preferred, total:sum(preferred)};
-  if (!full.length || mixed.total < full[0].total) full.push(mixed);
-  if (preferred.some(item => state.preferred[item.key] !== undefined)) full.push(personal);
+function priceBaskets(recipe){
+  const rows=shoppingItems(recipe);
+  if(!rows.length||rows.some(item=>item.amount===null))return [];
+  // Combine identical ingredients before rounding up to whole packages.
+  const groupsByName=new Map(), keys=new Map();
+  for(const row of rows){
+    const id=JSON.stringify([row.name.trim().toLowerCase(),row.unit]);
+    if(!groupsByName.has(id)) groupsByName.set(id,{...row,amount:0});
+    const group=groupsByName.get(id);
+    group.amount+=row.amount;
+    keys.set(row.key,group);
+  }
+  const wanted=[...groupsByName.values()];
+  const offers=currentOffers(rows.map(row=>({...row,amount:keys.get(row.key).amount})))
+    .map(offer=>({...offer,key:keys.get(offer.key).key}));
+  const pricedItem=(item,offer)=>{const count=packCount(item.amount,offer.size);return {...item,...offer,count,total:Math.round(offer.price*100)*count};};
+  const groups=new Map();
+  for(const offer of offers){const item=wanted.find(i=>i.key===offer.key);if(!item)continue;const groupKey=JSON.stringify([offer.shopName||shops[offer.shop],offer.point]);if(!groups.has(groupKey))groups.set(groupKey,new Map());const group=groups.get(groupKey),existing=group.get(offer.key);if(!existing||pricedItem(item,offer).total<pricedItem(item,existing).total)group.set(offer.key,offer);}
+  const full=[...groups.values()].flatMap(group=>{if(!wanted.every(item=>group.has(item.key)))return [];const items=wanted.map(item=>pricedItem(item,group.get(item.key)));return [{shop:items[0].shop,shopName:items[0].shopName,point:items[0].point,items,total:items.reduce((sum,item)=>sum+item.total,0)/100}];}).sort((a,b)=>a.total-b.total);
+  const choices=wanted.map(item=>offers.filter(offer=>offer.key===item.key).map(offer=>pricedItem(item,offer)).sort((a,b)=>a.total-b.total));
+  if(choices.some(options=>!options.length))return full;
+  const cheapest=choices.map(options=>options[0]);
+  const preferred=choices.map(options=>options.find(item=>item.shop===state.preferred[item.key])||options[0]);
+  const sum=items=>items.reduce((total,item)=>total+item.total,0)/100;
+  if(!full.length||sum(cheapest)<full[0].total)full.push({label:'В нескольких точках',items:cheapest,total:sum(cheapest)});
+  if(preferred.some(item=>state.preferred[item.key]!==undefined))full.push({label:'По твоим предпочтениям',items:preferred,total:sum(preferred)});
   return full;
 }
 
@@ -758,24 +828,25 @@ function renderPrices(recipe) {
   const baskets = priceBaskets(recipe);
   const available = deliveryOffers(wanted);
   const references = {'Фета и кинза':['Фета','Кинза'], 'Соль и перец':['Соль','Чёрный перец'], 'Сметана и варенье':['Сметана','Варенье']};
-  const offline = inDeliveryArea() ? `<p class="hint">${snapshotLabel} · цены доставки, включая акции</p>
+  const compatible=new Set(available.map(offer=>offer.key)).size;
+  const offline=activePriceRows().length?`<p class="hint">${esc(activeSnapshotLabel())}. Наличие и цены могли измениться.</p><p class="hint">Расчёт количества по снимку: ${compatible} из ${wanted.length} нужных ингредиентов. Цены упаковок без совместимых единиц или точного количества — только справка, не входят в сумму.</p>
     <ul class="price-list">${wanted.map(item => {
       const offer = available.filter(row => row.key === item.key).sort((a,b) => a.total - b.total)[0];
       if (!offer) return (references[item.name] || [item.name]).map(name => {
         const row = [...localMatches({name})].sort((a,b) => a.price-b.price)[0];
         if (!row) return `<li>${esc(name)}<small>Нет подтверждённой цены</small></li>`;
-        return `<li><div>${esc(name)}<small class="product-meta">${esc(row.name)} · ${deliveryNames[row.shop]} · ${row.point} · ${row.size} ${row.unit}</small><small>За упаковку · вне расчёта</small></div><strong>${money(row.price)}</strong></li>`;
+        return `<li><div>${esc(name)}<small class="product-meta">${esc(row.name)} · ${esc(shopLabel(row))} · ${esc(row.point)} · ${row.size} ${esc(row.unit)}</small><small>За упаковку · вне расчёта</small></div><strong>${money(row.price)}</strong></li>`;
       }).join('');
-      return `<li><div>${esc(item.name)}<small class="product-meta">${esc(offer.brand)} · ${deliveryNames[offer.shop]} · ${esc(offer.point.split(" · ")[0])} · ${Math.ceil(item.amount / offer.size)} × ${offer.size} ${esc(item.unit)}</small></div><strong>${money(offer.total)}</strong></li>`;
-    }).join('')}</ul>` : '';
-  return `${offline}<a class="back" href="#prices">Все цены в Химках →</a>
+      return `<li><div>${esc(item.name)}<small class="product-meta">${esc(offer.brand)} · ${esc(shopLabel(offer))} · ${esc(offer.point)} · ${packCount(item.amount,offer.size)} × ${fraction.format(offer.packageSize||offer.size)} ${esc(offer.packageUnit||item.unit)}</small></div><strong>${money(offer.total)}</strong></li>`;
+    }).join('')}</ul>`:`<p class="hint">${deliveryData.length?'Сохранённая база цен относится к Ивакино, а не к выбранному месту. Добавь свои местные цены для расчёта.':'Автоматическая база цен временно недоступна. Можно ввести свои цены.'}</p>`;
+  return `${offline}<a class="back" href="#prices">Открыть каталог цен →</a> <a class="back" href="#price-import">Импорт цен →</a>
     <details id="manual-prices" ${baskets.length ? 'open' : ''}>
     <summary>Корзины и мои цены</summary>
-    <div><p class="hint">Внеси цену за целую упаковку. Для расчёта используются сегодняшние ручные записи и сохранённые цены Яндекс Еды от 30.12.2026. Сборы за доставку не учтены.</p>
+    <div><p class="hint">Внеси цену за целую упаковку. Для расчёта используются сегодняшние ручные записи выбранного места${activeSnapshotLabel()?' и '+esc(activeSnapshotLabel()):''}. Сборы за доставку не учтены.</p>
     ${wanted.length !== measurable.length ? '<p class="hint">У части ингредиентов нет точного количества. Полная корзина появится, если эти продукты уже есть дома.</p>' : ''}
-    ${baskets.length ? baskets.map((basket, index) => `<details><summary>${basket.label || `${index === 0 ? 'Дешевле всего в одной точке · ' : ''}${shops[basket.shop]} · ${esc(basket.point)}`} · ${money(basket.total)}</summary>
-      <div>${basket.items.map(item => `<div class="basket-item"><span>${esc(item.name)}<small class="product-meta">${esc(item.brand || 'Без марки')} · ${item.count} × ${item.size} ${esc(item.unit)} · ${esc(shops[item.shop])} · ${esc(item.point)}</small></span><strong>${money(item.total / 100)}</strong></div><button class="chip" data-manual-prefer="${item.key}/${item.shop}" aria-pressed="${state.preferred[item.key] === item.shop}">Предпочитаю этот магазин</button>`).join('')}</div>
-    </details>`).join('') : '<p class="hint">Для полной корзины нужны цены всех ингредиентов.</p>'}
+    ${baskets.length ? baskets.map((basket, index) => `<details><summary>${basket.label || `${index === 0 ? 'Дешевле всего в одной точке · ' : ''}${esc(shopLabel(basket))} · ${esc(basket.point)}`} · ${money(basket.total)}</summary>
+      <div>${basket.items.map(item => `<div class="basket-item"><span>${esc(item.name)}<small class="product-meta">${esc(item.brand || 'Без марки')} · ${item.count} × ${fraction.format(item.packageSize||item.size)} ${esc(item.packageUnit||item.unit)} · ${esc(shopLabel(item))} · ${esc(item.point)}</small></span><strong>${money(item.total / 100)}</strong></div>${[0,1,2].includes(item.shop)?`<button class="chip" data-manual-prefer="${esc(item.key)}/${item.shop}" aria-pressed="${state.preferred[item.key]===item.shop}">Предпочитаю этот магазин</button>`:''}`).join('')}</div>
+    </details>`).join('') : '<p class="hint">Полная стоимость пока неизвестна: нужны точные количества и совместимые цены всех недостающих ингредиентов. Неизвестные цены не считаются нулевыми.</p>'}
     ${measurable.length ? `<form id="offer-form" class="offer-form">
       <label>Ингредиент<select name="product">${measurable.map(item => `<option value="${item.key}">${esc(item.name)} · ${esc(item.unit)}</option>`).join('')}</select></label>
       <label>Магазин<select name="shop">${shops.map((name, i) => `<option value="${i}">${name}</option>`).join('')}</select></label>
@@ -790,6 +861,7 @@ function renderPrices(recipe) {
   </details>`;
 }
 
+function catalogNutrition(recipe){const n=recipe.nutrition;if(!n||!['calories','protein','fat','carbs'].every(k=>Number.isFinite(n[k])&&n[k]>=0))return '';return `<p class="hint">Примерно на порцию · ${fraction.format(n.calories)} ккал · ${fraction.format(n.protein)} г белка · ${fraction.format(n.fat)} г жиров · ${fraction.format(n.carbs)} г углеводов</p>`;}
 function renderWorldRecipe(recipe) {
   const canScale = Array.isArray(recipe.ingredients[0]);
   const baseServings = Number(recipe.servings);
@@ -797,32 +869,35 @@ function renderWorldRecipe(recipe) {
   const scaled = canScale && portions !== 1;
   const rows = recipe.ingredients.map((item, index) => {
     const key = recipe.id + '/' + index;
-    const home = `<label class="catalog-home"><input type="checkbox" aria-label="Есть дома · ${esc(Array.isArray(item) ? item[0] : item)}" data-home="${key}" ${state.home.includes(key) ? 'checked' : ''}> Есть дома</label>`;
-    if (!Array.isArray(item)) return `<li><span>${esc(item)}${home}</span></li>`;
+    const itemName=Array.isArray(item)?item[0]:item;
+    const home=`<label class="catalog-home"><input type="checkbox" aria-label="Есть дома · ${esc(itemName)}" data-home="${esc(pantryKey(itemName,key))}" data-legacy-home="${esc(key)}" ${pantryHas(itemName,key)?'checked':''}> Есть дома</label>`;
+    if (!Array.isArray(item)) return `<li><span>${esc(item)}${home}</span><strong>Без автопересчёта</strong></li>`;
     const [name, quantity, unit, rule, note] = item;
     const multiplier = rule === 'fixed' ? 1 : rule === 'damped' ? Math.sqrt(portions) : portions;
-    const amount = quantity === null ? (unit === 'toTaste' ? 'по вкусу' : '') : `${fraction.format(quantity * multiplier)} ${unitNames[unit] || unit}`;
+    const amount = quantity === null ? (unit === 'toTaste' ? 'по вкусу' : 'Количество не указано') : `${fraction.format(quantity * multiplier)} ${unitNames[unit] || unit}`;
     return `<li><span>${esc(name)}${note ? ` <small class="hint">${esc(note)}</small>` : ''}${home}</span><strong>${esc(amount)}</strong></li>`;
   }).join('');
   const summary = [categoryLabels[recipe.category], catalogTime(recipe), esc(recipe.country || '')].filter(Boolean).join(' · ');
   main.innerHTML = `<a class="back" href="#${recipeReturn}">← К рецептам</a>
     <section class="recipe-top">
       <div class="panel"><p class="hint">${summary}</p>
-      <h1 lang="${recipe.lang}">${esc(recipe.name)}</h1>
+      <h1 lang="${esc(recipe.lang||'ru')}">${esc(recipe.name)}</h1>
       ${recipe.description ? `<p class="measure">${esc(recipe.description)}</p>` : ''}
+      ${catalogNutrition(recipe)}
+      ${planServingContext?'<p class="hint">Порции из недельного плана. Изменения здесь не изменяют сам план.</p>':''}
       ${canScale && baseServings ? `<form class="recipe-controls" id="catalog-form">
         <label>Порции<input name="portions" type="number" min="1" max="12" value="${state.portions}" required></label>
         <button class="muted-button">Пересчитать</button></form>`
         : `<p class="hint">${recipe.servings ? `Исходный рецепт · ${esc(recipe.servings)} порц.` : 'Число порций в источнике не указано.'} Пересчёт недоступен.</p>`}
       <div class="actions"><a class="primary" href="#cook/${recipe.id}/1">Начать готовить →</a>
-      <button class="chip" data-favorite="${recipe.id}" aria-pressed="${state.favorites.includes(recipe.id)}">${state.favorites.includes(recipe.id) ? 'Сохранено' : 'Сохранить рецепт'}</button></div>
+      <button class="chip" data-favorite="${recipe.id}" aria-pressed="${state.favorites.includes(recipe.id)}">${state.favorites.includes(recipe.id) ? 'Сохранено' : 'Сохранить рецепт'}</button><a class="chip" href="#plan/${recipe.id}">В меню недели</a></div>
       ${catalogCredit(recipe)}</div>
       ${catalogPhoto(recipe)}
     </section>
     <div class="column-layout">
       <section class="panel"><h2>Ингредиенты</h2>
         ${scaled ? `<p class="hint">Ингредиенты на ${state.portions} порц. Количества в шагах могут быть указаны на ${baseServings} порц.</p>` : ''}
-        <ul class="catalog-ingredients" lang="${recipe.lang}">${rows}</ul>
+        <ul class="catalog-ingredients" lang="${esc(recipe.lang||'ru')}">${rows}</ul>
       </section>
       <section class="panel"><h2>Приготовление</h2>
         <ol class="instructions">${recipe.steps.map((item, index) => `<li><a href="#cook/${recipe.id}/${index + 1}">${esc(Array.isArray(item) ? item[0] : item)}</a></li>`).join('')}</ol>
@@ -862,12 +937,14 @@ function renderWorldCook(recipe, page) {
   const frame = image ? image[1] + index : 0;
   main.innerHTML = `<article class="cook">
     <a class="back" href="#recipe/${recipe.id}">← К рецепту</a>
-    <div class="panel"><p class="hint">${esc(recipe.name)}${minutes ? ` · ${minutes} мин` : ''}</p>
+    <div class="panel"><p class="hint">${esc(recipe.name)}${minutes && !recipe.waiting ? ` · ${minutes} мин` : ''}</p>
+    ${recipe.waiting ? '<p class="hint">Для всего рецепта учти ожидание · '+esc(recipe.waiting)+'</p>' : ''}
     <h1>Шаг ${index + 1} из ${recipe.steps.length}</h1>
     ${image ? `<div class="photo step-photo" role="img" aria-label="Иллюстрация к шагу ${index + 1}" style="--step-sheet:url('${image[0]}.jpg');--column:${frame % 4};--row:${Math.floor(frame / 4)}"><i aria-hidden="true"></i></div>` : ''}
     ${Array.isArray(recipe.ingredients[0]) && Number(recipe.servings) > 0 && state.portions !== Number(recipe.servings)
       ? `<p class="hint">Шаг из рецепта на ${esc(recipe.servings)} порц. Количества на ${state.portions} порц. указаны в ингредиентах.</p>` : ''}
-    <p class="measure" lang="${recipe.lang}">${esc(step)}</p>
+    <p class="measure" lang="${esc(recipe.lang||'ru')}">${esc(step)}</p>
+    ${window.MealCooking?.renderTimer?.(MealApp,recipe,index)||''}
     <div class="actions">${index ? `<a class="muted-button" href="#cook/${recipe.id}/${index}">← Назад</a>` : '<span></span>'}
     <a class="primary" href="${last ? `#recipe/${recipe.id}` : `#cook/${recipe.id}/${index + 2}`}">${last ? 'Готово' : 'Дальше →'}</a></div>
     </div></article>`;
@@ -883,18 +960,35 @@ function renderPantry() {
     return [`<div class="ingredient"><span>${esc(name)}<small class="product-meta">${esc(recipe.name)}</small></span>
       <label><input type="checkbox" aria-label="Есть дома · ${esc(name)}" data-home="${esc(key)}" checked> Есть дома</label></div>`];
   });
-  main.innerHTML = `<section class="panel aux"><h2>Есть дома</h2>
-    <p class="hint">Эти продукты исключаются из корзин. Отметки из каталога сохраняются для конкретного рецепта.</p>
+  main.innerHTML = `<section class="panel aux"><h1>Есть дома</h1>
+    <p class="hint">Эти продукты исключаются из корзин. Общие продукты (масло, соль, паприка, чеснок) учитываются во всех рецептах; остальные отметки относятся к конкретному рецепту. <a href="#inventory">Учёт количества и сроков →</a></p>
     <div class="ingredients">${Object.keys(products).map(id => ingredientRow(id)).join('')}</div>
     ${fromCatalog.length ? `<h3>Отметки из других рецептов</h3><div class="ingredients">${fromCatalog.join('')}</div>` : ''}
   </section>`;
 }
 
+const primaryRoutes=['search','wellness','favorites','home','prices','plan','basket','inventory','price-import'];
+const moduleRoutes=Object.assign(Object.create(null),{'plan':'MealPlanner','basket':'MealBasket','inventory':'MealInventory','price-import':'MealPriceImport'});
+const curatedSummaries=recipes.map(recipe=>({...recipe,name:'Куриная грудка '+recipe.name.toLowerCase(),category:'main',servings:2}));
+const getRecipe=id=>worldById.get(id)||curatedSummaries.find(recipe=>recipe.id===id);
+const pageName=()=>{const page=(location.hash.slice(1)||'search').split('/')[0];return page==='planner'?'plan':page;};
+const MealApp=window.MealApp=Object.freeze({
+  getRecipes:()=>[...curatedSummaries,...catalogData],getRecipe,
+  getIngredients:(id,portions=state.portions,options={})=>{const r=getRecipe(id);const n=Number(portions);return r?shoppingItems(r,Number.isInteger(n)&&n>=1&&n<=12?n:state.portions,options):[];},
+  getOffers:items=>currentOffers(Array.isArray(items)?items:[]),getLocation:currentLocation,getPortions:()=>state.portions,
+  getPriceRows:()=>activePriceRows(),formatMoney:money,escape:esc,normalize:normalizeSearch,packCount,
+  refresh:()=>{if(pageName()==='search'||pageName()==='wellness')resultLimit=24;renderKeepingSearchDraft();},onFilterChange:()=>{resultLimit=24;renderKeepingSearchDraft();},navigate:hash=>{location.hash=hash;},
+  ingredientsFor:r=>shoppingItems(r,state.portions,{includeHome:true}).map(i=>i.name),
+});
+function applyPersonalFilters(list){return window.MealCooking?.filterRecipes?.(list,MealApp)||list;}
 function render(scroll = true) {
-  const [page, id, step] = (location.hash.slice(1) || 'search').split('/');
+  activePriceMemo=null;
+  const [rawPage,id,step]=(location.hash.slice(1)||'search').split('/');
+  const page=rawPage==='planner'?'plan':rawPage;
+  if(planServingContext&&(!['recipe','cook'].includes(page)||id!==planServingContext.recipeId)){state.portions=planServingContext.defaultPortions;planServingContext=null;}
   const recipe = recipes.find(entry => entry.id === id);
   const worldRecipe = worldById.get(id);
-  const nav = ['recipe','cook'].includes(page) ? recipeReturn : page;
+  const nav = ['recipe','cook'].includes(page)&&(recipe||worldRecipe)?recipeReturn:primaryRoutes.includes(page)?page:'search';
   document.querySelectorAll('[data-nav]').forEach(link => {
     if (link.dataset.nav === nav) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -907,8 +1001,14 @@ function render(scroll = true) {
   else if (page === 'cook' && worldRecipe) renderWorldCook(worldRecipe, step);
   else if (page === 'favorites') renderFavorites();
   else if (page === 'prices') renderPriceCatalog();
-  else if (page === 'home') renderPantry();
-  else renderDiscovery(page === 'wellness');
+  else if(page==='home')renderPantry();
+  else if(moduleRoutes[page]){
+    const module=window[moduleRoutes[page]];
+    if(module){main.innerHTML=page==='plan'?module.render(MealApp,id):module.render(MealApp);module.bind?.(main,MealApp);}
+    else main.innerHTML='<section class="panel aux"><h1>Раздел временно недоступен</h1><p>Обнови страницу.</p><a href="#search">К рецептам →</a></section>';
+  }else renderDiscovery(page==='wellness');
+  window.MealCooking?.bindTimer?.(main,MealApp);
+  window.MealCooking?.bindFilters?.(main,MealApp);
   const heading = main.querySelector('h1,h2')?.textContent;
   document.title = heading ? heading + ' · Что готовим?' : 'Что готовим?';
   if (scroll) window.scrollTo(0,0);
@@ -924,6 +1024,7 @@ main.addEventListener('input', event => {
 });
 
 main.addEventListener('submit', event => {
+  if(moduleRoutes[pageName()]||event.target.matches('[data-meal-filters]'))return;
   event.preventDefault();
   if (event.target.id === 'price-search') return;
   const data = new FormData(event.target);
@@ -931,12 +1032,12 @@ main.addEventListener('submit', event => {
     const key = data.get('product');
     const shop = Number(data.get('shop'));
     const point = data.get('point').trim();
-    if (!point) return;
-    const area = areaKey();
+    const size=Number(data.get('size')),price=Number(data.get('price'));
+    if(!point||![0,1,2].includes(shop)||typeof key!=='string'||!validManualValue(size)||!validManualValue(price))return;
+    const area=areaKey();
     state.offers = state.offers.filter(offer => !(offer.area === area && offer.key === key &&
       offer.shop === shop && offer.point === point));
-    state.offers.push({area, key, shop, point, size:Number(data.get('size')),
-      price:Number(data.get('price')), brand:data.get('brand').trim(), date:today()});
+    state.offers.push({area,key,shop,point,size,price,brand:data.get('brand').trim(),date:today()});
     persist();
     render(false);
     main.querySelector('#manual-prices').open = true;
@@ -955,29 +1056,37 @@ main.addEventListener('submit', event => {
   if (data.has('query')) resultLimit = 24;
   persist();
   render(false);
-  if (data.has('query')) document.querySelector('#results').scrollIntoView({block:'start'});
+  if(data.has('query')){document.querySelector('#results').scrollIntoView({block:'start'});focusNode(document.querySelector('#results-title'));}
 });
 main.addEventListener('change', event => {
   const id = event.target.dataset.home;
   if (!id) return;
-  state.home = state.home.filter(item => item !== id);
-  if (event.target.checked) state.home.push(id);
+  const legacy=event.target.dataset.legacyHome;
+  state.home=state.home.filter(item=>item!==id&&item!==legacy);
+  if(event.target.checked)state.home.push(id);
   persist();
   render(false);
-  main.querySelector(`[data-home="${id}"]`)?.focus({preventScroll:true});
+  [...main.querySelectorAll('[data-home]')].find(input=>input.dataset.home===id&&(!legacy||input.dataset.legacyHome===legacy))?.focus({preventScroll:true});
 });
 main.addEventListener('click', event => {
-  const link = event.target.closest('[data-recipe-link]');
+  const link=event.target.closest('a[href^="#recipe/"]');
   if (link) {
-    recipeReturn = location.hash.slice(1) || 'search';
+    const from=pageName();
+    if(primaryRoutes.includes(from))recipeReturn=from;
+    const planned=Number(link.dataset.planPortions);
+    if(from==='plan'&&Number.isInteger(planned)&&planned>=1&&planned<=12&&!event.ctrlKey&&!event.metaKey){
+      const recipeId=decodeURIComponent(link.getAttribute('href').split('/')[1]||'');
+      if(getRecipe(recipeId)){planServingContext={recipeId,defaultPortions:state.portions};state.portions=planned;}
+    }
     return;
   }
-  const button = event.target.closest('button');
-  if (!button) return;
+  if(moduleRoutes[pageName()])return;
+  const button=event.target.closest('button');
+  if(!button)return;
   if (button.hasAttribute('data-next-prices')) {
-    priceView.limit += 40;
-    main.querySelector('#price-results').innerHTML = priceRows();
-    return;
+    const count=main.querySelectorAll('#price-results .price-list li').length;
+    priceView.limit+=40;main.querySelector('#price-results').innerHTML=priceRows();
+    focusNode(main.querySelectorAll('#price-results .price-list li')[count]||main.querySelector('[data-next-prices]')||main.querySelector('#price-status'));return;
   }
   const {filter, favorite, prefer} = button.dataset;
   if (button.hasAttribute('data-remove-offer')) {
@@ -1008,15 +1117,11 @@ main.addEventListener('click', event => {
     return;
   }
   if (button.hasAttribute('data-clear-budget')) {
-    state.budget = 0;
-    persist();
-    render(false);
+    state.budget=0;persist();renderKeepingSearchDraft({clearBudget:true});focusNode(main.querySelector('#results-title'));
     return;
   }
   if (button.hasAttribute('data-with-photo')) {
-    state.withPhoto = !state.withPhoto;
-    resultLimit = 24;
-    render(false);
+    state.withPhoto=!state.withPhoto;resultLimit=24;renderKeepingSearchDraft();
     main.querySelector('[data-with-photo]')?.focus({preventScroll:true});
     return;
   }
@@ -1030,8 +1135,7 @@ main.addEventListener('click', event => {
   }
   if (button.hasAttribute('data-more')) {
     const firstNew = main.querySelectorAll('.card').length;
-    resultLimit += 24;
-    render(false);
+    resultLimit+=24;renderKeepingSearchDraft();
     main.querySelectorAll('.card')[firstNew]?.focus({preventScroll:true});
     return;
   }
@@ -1050,12 +1154,11 @@ main.addEventListener('click', event => {
     else state.preferred[id] = Number(shop);
   } else if (button.hasAttribute('data-reset-search')) {
     if (location.hash === '#wellness') state.wellnessQuery = '';
-    else state.query = '';
-    if (location.hash === '#wellness') state.filters.clear();
+    else {state.query='';state.budget=0;window.MealCooking?.setFilters?.({});}
+    if(location.hash==='#wellness')state.filters.clear();resultLimit=24;
   } else return;
-  persist();
-  render(false);
-  if (button.hasAttribute('data-reset-search')) window.scrollTo(0,0);
+  persist();renderKeepingSearchDraft({clearQuery:button.hasAttribute('data-reset-search'),clearBudget:button.hasAttribute('data-reset-search')&&location.hash!=='#wellness'});
+  if(button.hasAttribute('data-reset-search')){window.scrollTo(0,0);focusNode(main.querySelector('#search-form [name=query]'));}
   if (filter) main.querySelector(`[data-filter="${filter}"]`)?.focus({preventScroll:true});
   if (favorite) main.querySelector(`[data-favorite="${favorite}"]`)?.focus({preventScroll:true});
   if (prefer) main.querySelector(`[data-prefer="${prefer}"]`)?.focus({preventScroll:true});
@@ -1075,11 +1178,9 @@ document.querySelector('#location-form').addEventListener('submit', event => {
     document.querySelector('#city').focus();
     return;
   }
-  state.city = city;
-  state.district = document.querySelector('#district').value.trim();
+  state.city=city;state.district=document.querySelector('#district').value.trim();priceView.point='';
   persist();
-  locationDialog.close();
-  render(false);
+  locationDialog.close();renderKeepingSearchDraft();place.focus({preventScroll:true});
 });
 let photoRefreshTimer;
 main.addEventListener('error', event => {
@@ -1087,11 +1188,11 @@ main.addEventListener('error', event => {
   const container = event.target.parentElement;
   failedPhotos.add(event.target.dataset.recipePhoto);
   if (container.classList.contains('hero-art')) {
-    container.outerHTML = photo(recipes[0], 0, recipes[0].name, 'hero-art');
+    container.outerHTML = photo(recipes[0],0,recipes[0].name,'hero-art',true);
   } else {
-    container.remove();
+    const card=container.closest('.card');container.remove();
     if (state.withPhoto && main.querySelector('[data-with-photo]')) {
-      container.closest('.card')?.remove();
+      card?.remove();
       clearTimeout(photoRefreshTimer);
       photoRefreshTimer = setTimeout(() => {
         if (!state.withPhoto || !main.querySelector('[data-with-photo]')) return;
@@ -1106,12 +1207,13 @@ main.addEventListener('error', event => {
     }
   }
 }, true);
-window.addEventListener('hashchange', () => render());
+window.addEventListener('hashchange',()=>{render();focusNode(main.querySelector('h1,h2'));});
+window.MealPlanner?.configure?.(MealApp);
 shuffleHighlights();
 render();
 
 if ('serviceWorker' in navigator && ['http:', 'https:'].includes(location.protocol)) {
   navigator.serviceWorker.register('./sw.js').catch(() => {
-    document.querySelector('footer span:last-child').textContent = 'Автономный режим недоступен';
+    footerNotice('Автономный режим недоступен');
   });
 }

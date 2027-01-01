@@ -1,0 +1,1 @@
+{"name":"chto-gotovim","private":true,"scripts":{"test":"node --test tests/*.cjs"},"engines":{"node":"^22.22.2 || ^24.15.0 || >=26.0.0"},"devDependencies":{"jsdom":"31.3.0"}}
