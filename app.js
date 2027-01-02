@@ -389,6 +389,8 @@ function catalogPhoto(recipe, extra = '', decorative=false) {
     return `<div class="photo step-photo ${extra}" ${decorative ? 'aria-hidden="true"' : `role="img" aria-label="${esc(recipe.name)}"`}
       style="--step-sheet:url('${local[0]}.jpg');--column:${frame % 4};--row:${Math.floor(frame / 4)}"><i aria-hidden="true"></i></div>`;
   }
+  // A confirmed photo match should not disclose the chosen dish to an image host.
+  if (recipeReturn==='photo' && pageName()==='recipe') return '';
   if (!safeExternalUrl(recipe.photo?.url) || failedPhotos.has(recipe.id)) return '';
   return `<div class="photo catalog-photo ${extra}" data-category="${esc(recipe.category)}">
     <img src="${esc(safeExternalUrl(recipe.photo.url))}" data-recipe-photo="${esc(recipe.id)}" alt="${decorative?'':esc(recipe.photo.alt||recipe.name)}"
@@ -397,7 +399,7 @@ function catalogPhoto(recipe, extra = '', decorative=false) {
 }
 
 function catalogCredit(recipe) {
-  const photoCredit = homeStepPhotos[recipe.id] || homeCoverPhotos[recipe.id] ? '<p class="hint">Изображение блюда создано ИИ.</p>' : recipe.photo
+  const photoCredit = homeStepPhotos[recipe.id] || homeCoverPhotos[recipe.id] ? '<p class="hint">Изображение блюда создано ИИ.</p>' : recipe.photo && recipeReturn!=='photo'
     ? `<p class="hint">Фото · ${esc(recipe.photo.author)} · ${esc(recipe.photo.license)} · <a href="${esc(safeExternalUrl(recipe.photo.source||recipe.photo.url)||safeExternalUrl(recipe.photo.url)||'#')}" target="_blank" rel="noopener">источник снимка</a></p>`
     : '';
   if (!recipe.source) {
@@ -523,7 +525,7 @@ function renderRecipe(recipe) {
   const hasPreference = personal.items.some(item => state.preferred[item.id] !== undefined);
   const openPanels = new Set([...main.querySelectorAll('details[open]')].map(entry => entry.id));
   const sameRecipe = main.querySelector('[data-recipe]')?.dataset.recipe === recipe.id;
-  main.innerHTML = `<a class="back" href="#${recipeReturn}">← К рецептам</a>
+  main.innerHTML = `<a class="back" href="#${recipeReturn}">${recipeReturn==='photo'?'← К расчёту по фото':'← К рецептам'}</a>
   <section class="recipe-top" data-recipe="${recipe.id}">
     <div class="panel">
       <p class="hint">Куриная грудка кубиками</p><h1>${recipe.name}</h1><p>${recipe.time} мин · ${recipe.subtitle}</p>
@@ -531,7 +533,7 @@ function renderRecipe(recipe) {
         <label>Порции<input name="portions" type="number" min="1" max="12" value="${state.portions}" required></label>
         <button class="muted-button">Обновить</button>
       </form>
-      ${planServingContext?'<p class="hint">Порции из недельного плана. Изменения здесь не изменяют сам план.</p>':''}
+      ${planServingContext?.from==='photo'?'<p class="hint">Порции из расчёта по фото. Настройки порций не изменятся.</p>':planServingContext?'<p class="hint">Порции из недельного плана. Изменения здесь не изменяют сам план.</p>':''}
       <p class="hint">Примерно на порцию · ${recipe.nutrition}</p>
       <p class="recipe-source hint">Идея рецепта · <a href="${recipe.source[1]}" target="_blank" rel="noopener">${recipe.source[0]} ↗</a></p>
       <div class="actions"><a class="primary" href="#cook/${recipe.id}/1">Начать готовить →</a>
@@ -878,13 +880,13 @@ function renderWorldRecipe(recipe) {
     return `<li><span>${esc(name)}${note ? ` <small class="hint">${esc(note)}</small>` : ''}${home}</span><strong>${esc(amount)}</strong></li>`;
   }).join('');
   const summary = [categoryLabels[recipe.category], catalogTime(recipe), esc(recipe.country || '')].filter(Boolean).join(' · ');
-  main.innerHTML = `<a class="back" href="#${recipeReturn}">← К рецептам</a>
+  main.innerHTML = `<a class="back" href="#${recipeReturn}">${recipeReturn==='photo'?'← К расчёту по фото':'← К рецептам'}</a>
     <section class="recipe-top">
       <div class="panel"><p class="hint">${summary}</p>
       <h1 lang="${esc(recipe.lang||'ru')}">${esc(recipe.name)}</h1>
       ${recipe.description ? `<p class="measure">${esc(recipe.description)}</p>` : ''}
       ${catalogNutrition(recipe)}
-      ${planServingContext?'<p class="hint">Порции из недельного плана. Изменения здесь не изменяют сам план.</p>':''}
+      ${planServingContext?.from==='photo'?'<p class="hint">Порции из расчёта по фото. Настройки порций не изменятся.</p>':planServingContext?'<p class="hint">Порции из недельного плана. Изменения здесь не изменяют сам план.</p>':''}
       ${canScale && baseServings ? `<form class="recipe-controls" id="catalog-form">
         <label>Порции<input name="portions" type="number" min="1" max="12" value="${state.portions}" required></label>
         <button class="muted-button">Пересчитать</button></form>`
@@ -967,8 +969,8 @@ function renderPantry() {
   </section>`;
 }
 
-const primaryRoutes=['search','wellness','favorites','home','prices','plan','basket','inventory','price-import'];
-const moduleRoutes=Object.assign(Object.create(null),{'plan':'MealPlanner','basket':'MealBasket','inventory':'MealInventory','price-import':'MealPriceImport'});
+const primaryRoutes=['search','photo','wellness','favorites','home','prices','plan','basket','inventory','price-import'];
+const moduleRoutes=Object.assign(Object.create(null),{'photo':'MealPhoto','plan':'MealPlanner','basket':'MealBasket','inventory':'MealInventory','price-import':'MealPriceImport'});
 const curatedSummaries=recipes.map(recipe=>({...recipe,name:'Куриная грудка '+recipe.name.toLowerCase(),category:'main',servings:2}));
 const getRecipe=id=>worldById.get(id)||curatedSummaries.find(recipe=>recipe.id===id);
 const pageName=()=>{const page=(location.hash.slice(1)||'search').split('/')[0];return page==='planner'?'plan':page;};
@@ -985,6 +987,7 @@ function render(scroll = true) {
   activePriceMemo=null;
   const [rawPage,id,step]=(location.hash.slice(1)||'search').split('/');
   const page=rawPage==='planner'?'plan':rawPage;
+  if(page!=='photo')window.MealPhoto?.leave?.();
   if(planServingContext&&(!['recipe','cook'].includes(page)||id!==planServingContext.recipeId)){state.portions=planServingContext.defaultPortions;planServingContext=null;}
   const recipe = recipes.find(entry => entry.id === id);
   const worldRecipe = worldById.get(id);
@@ -1002,6 +1005,7 @@ function render(scroll = true) {
   else if (page === 'favorites') renderFavorites();
   else if (page === 'prices') renderPriceCatalog();
   else if(page==='home')renderPantry();
+  else if(page==='photo' && main.querySelector('[data-photo-root]'))window.MealPhoto.refresh();
   else if(moduleRoutes[page]){
     const module=window[moduleRoutes[page]];
     if(module){main.innerHTML=page==='plan'?module.render(MealApp,id):module.render(MealApp);module.bind?.(main,MealApp);}
@@ -1073,10 +1077,10 @@ main.addEventListener('click', event => {
   if (link) {
     const from=pageName();
     if(primaryRoutes.includes(from))recipeReturn=from;
-    const planned=Number(link.dataset.planPortions);
-    if(from==='plan'&&Number.isInteger(planned)&&planned>=1&&planned<=12&&!event.ctrlKey&&!event.metaKey){
+    const planned=Number(from==='photo'?link.dataset.photoPortions:link.dataset.planPortions);
+    if((from==='plan'||from==='photo')&&Number.isInteger(planned)&&planned>=1&&planned<=12&&!event.ctrlKey&&!event.metaKey){
       const recipeId=decodeURIComponent(link.getAttribute('href').split('/')[1]||'');
-      if(getRecipe(recipeId)){planServingContext={recipeId,defaultPortions:state.portions};state.portions=planned;}
+      if(getRecipe(recipeId)){planServingContext={recipeId,defaultPortions:state.portions,from};state.portions=planned;}
     }
     return;
   }

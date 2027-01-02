@@ -46,3 +46,15 @@ test('activation only deletes the legacy app cache, not unrelated data',async()=
   const f=fixture(); await f.lifecycle('activate');
   assert.deepEqual(f.removed,['meal-preview-offline-v4']);
 });
+test('recognition files are pinned to the shipped bytes, lazy-loaded, and confined to the model directory',async()=>{
+ const hash=require('node:crypto').createHash;
+ const f=fixture();await f.lifecycle('install');
+ for(const name of ['food.onnx','ort.wasm.min.mjs','ort-wasm-simd-threaded.mjs','ort-wasm-simd-threaded.wasm']){
+  const digest=hash('sha256').update(fs.readFileSync(path.join(__dirname,'..','model',name))).digest('hex');
+  assert.ok(source.includes(JSON.stringify(name)+': '+JSON.stringify(digest)));
+  assert.equal(source.split('const OPTIONAL')[0].includes(name),false);
+ }
+ assert.equal(await f.request('model/upload.jpg'),undefined);
+ assert.equal(await f.request('https://elsewhere.invalid/model/food.onnx'),undefined);
+ assert.equal(f.network(),0);
+});

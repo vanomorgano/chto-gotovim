@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f6f3eb">
@@ -19,6 +19,11 @@
   <script defer src="price-import.js"></script>
   <script defer src="basket.js"></script>
   <script defer src="cooking.js"></script>
+  <script defer src="food-labels.js"></script>
+  <script defer src="photo-reference.js"></script>
+  <script defer src="estimate.js"></script>
+  <script defer src="inference.js"></script>
+  <script defer src="photo.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -26,6 +31,7 @@
     <a class="brand" href="#search"><span aria-hidden="true">✳</span> Что готовим?</a>
     <nav aria-label="Разделы">
       <a href="#search" data-nav="search">Поиск</a>
+      <a href="#photo" data-nav="photo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4q1 0 1 1v12q0 1-1 1H3q-1 0-1-1V7q0-1 1-1Z"/><circle cx="12" cy="12.5" r="4"/></svg>Распознать по фото</a>
       <a href="#wellness" data-nav="wellness">ЗОЖ</a>
       <a href="#favorites" data-nav="favorites">Избранное</a>
       <a href="#plan" data-nav="plan">План недели</a>

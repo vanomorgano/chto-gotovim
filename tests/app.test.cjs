@@ -107,3 +107,57 @@ test('overnight preparation does not suggest a short countdown',()=>using(({q})=
  assert.match(q('main').textContent,/следующего дня/);
  assert.match(q('[data-meal-timer]').textContent,/вручную/);
 },'#cook/u-roesti/1'));
+
+test('photo route supports manual USDA weight, prepared pack cost and location invalidation',()=>using(({q,w,evalJS})=>{
+ const fill=(s,x)=>{q(s).value=x;q(s).dispatchEvent(new w.Event('input',{bubbles:true}));};
+ assert.equal(q('[data-camera]').getAttribute('capture'),'environment');
+ fill('[data-query]','пицца');
+ q('[data-ref=pizza]').click();
+ fill('[name=weight]',125);
+ assert.match(q('[data-photo-nutrition]').textContent,/332,5 ккал/);
+ assert.match(q('[data-output]').textContent,/Стоимость неизвестна/);
+ fill('[name=packWeight]',100);fill('[name=packPrice]',80);
+ assert.match(q('[data-prepared-cost]').textContent,/100/);
+ assert.match(q('[data-prepared-packs]').textContent,/160/);
+ fill('[name=packPrice]','0.001');assert.equal(q('[data-prepared-cost]'),null);
+ fill('[name=packPrice]',80);
+ evalJS("state.city='Казань';render(false)");
+ assert.equal(q('[name=packPrice]').value,'');
+ assert.equal(q('[data-prepared-cost]'),null);
+ assert.equal(q('[name=weight]').value,'125');
+ fill('[name=weight]',0);assert.equal(q('[data-photo-nutrition]'),null);
+},'#photo'));
+
+test('photo weight conversion requires both measurements, retains drafts and transfers integer servings',()=>using(({q,w,evalJS,route})=>{
+ const fill=(s,x)=>{q(s).value=x;q(s).dispatchEvent(new w.Event('input',{bubbles:true}));};
+ fill('[data-query]','маргарита');
+ q('[data-pick=u-pizza-margherita]').click();
+ q('[data-mode=grams]').click();
+ fill('[name=weight]',150);
+ assert.equal(q('[data-photo-estimate]'),null);
+ q('[data-mode=servings]').click();q('[data-mode=grams]').click();
+ assert.equal(q('[name=weight]').value,'150');
+ fill('[name=per]',300);
+ assert.match(q('[data-photo-estimate]').textContent,/0,5 порц/);
+ assert.match(q('[data-output]').textContent,/только целые/);
+ fill('[name=per]',1);
+ assert.equal(q('[data-photo-estimate]'),null);
+ fill('[name=per]',50);
+ const a=q('[data-photo-portions]');
+ assert.equal(a.dataset.photoPortions,'3');
+ a.addEventListener('click',e=>e.preventDefault());a.click();route(a.hash);
+ assert.equal(evalJS('state.portions'),3);
+ assert.match(q('main').textContent,/Порции из расчёта/);
+ route('#photo');assert.equal(evalJS('state.portions'),2);
+ assert.equal(q('[name=weight]').value,'150');
+},'#photo'));
+
+test('photo manual search available without worker, ignores markup and clears preview on exit',()=>using(({q,w,route})=>{
+ q('[data-query]').value='<svg onload=alert(1)>';
+ q('[data-query]').dispatchEvent(new w.Event('input',{bubbles:true}));
+ assert.equal(q('[data-search-results] svg'),null);
+ const canvas=q('canvas');canvas.width=123;canvas.hidden=false;
+ w.dispatchEvent(new w.Event('pagehide'));
+ assert.equal(canvas.width,0);assert.ok(canvas.hidden);
+ canvas.width=321;route('#search');assert.equal(canvas.width,0);
+},'#photo',{skip:'inference.js'}));
